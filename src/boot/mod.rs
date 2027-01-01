@@ -66,21 +66,36 @@ pub struct MemoryMap<'a> {
 }
 
 impl MemoryMap<'_> {
+    fn descriptors(&self) -> impl Iterator<Item = Descriptor> + '_ {
+        self.bytes.chunks_exact(self.stride).map(|entry| {
+            // get_map inicializa los campos de cada descriptor. El tamaño puede
+            // incluir extensiones del firmware, por eso avanzamos por stride.
+            unsafe { entry.as_ptr().cast::<Descriptor>().read_unaligned() }
+        })
+    }
+
     pub fn conventional_pages(&self) -> u64 {
-        const CONVENTIONAL: u32 = 7;
-        self.bytes
-            .chunks_exact(self.stride)
-            .map(|entry| {
-                // get_map inicializa los campos de cada descriptor. El tamaño puede
-                // incluir extensiones del firmware, por eso avanzamos por stride.
-                let desc = unsafe { entry.as_ptr().cast::<Descriptor>().read_unaligned() };
-                if desc.kind == CONVENTIONAL {
-                    desc.pages
-                } else {
-                    0
-                }
-            })
+        self.descriptors()
+            .filter(|d| d.kind == 7)
+            .map(|d| d.pages)
             .sum()
+    }
+
+    // Solo RAM convencional, sin atributos de runtime, solo lectura o protección.
+    // El núcleo conserva las tablas x64 de UEFI con el mapeo identidad.
+    pub fn pool_base(&self, pages: usize) -> Option<usize> {
+        const EXCLUDED: u64 = (1 << 63) | 0x20000 | 0x2000 | 0x1000;
+        const PAGE: usize = crate::kernel::memory::PAGE;
+        self.descriptors().find_map(|d| {
+            if d.kind != 7 || d.attributes & EXCLUDED != 0 || pages == 0 {
+                return None;
+            }
+            let start = usize::try_from(d.physical).ok()?;
+            let end = start.checked_add(usize::try_from(d.pages).ok()?.checked_mul(PAGE)?)?;
+            let base = start.max(0x100000);
+            (base.is_multiple_of(PAGE) && base.checked_add(pages.checked_mul(PAGE)?)? <= end)
+                .then_some(base)
+        })
     }
 }
 

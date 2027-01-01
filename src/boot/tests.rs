@@ -24,7 +24,7 @@ unsafe extern "efiapi" fn get_map(
         {
             let entry = Descriptor {
                 kind,
-                physical: 0,
+                physical: 0x200000 * (index as u64 + 1),
                 virtual_address: 0,
                 pages,
                 attributes: 0,
@@ -54,4 +54,35 @@ fn retries_with_new_key_and_counts_only_conventional_pages() {
     let memory = unsafe { start(null_mut(), &mut table) }.unwrap();
     assert_eq!(READS.load(Ordering::Relaxed), 2);
     assert_eq!(memory.conventional_pages(), 12);
+    assert_eq!(memory.pool_base(10), Some(0x200000));
+    assert_eq!(memory.pool_base(11), None);
+    assert_eq!(memory.pool_base(0), None);
+}
+
+#[test]
+fn avoids_unusable_or_overflowing_memory() {
+    for (physical, attributes, pages) in [
+        (0, 0, 1),
+        (0x100001, 0, 3),
+        (0x100000, 1 << 63, 3),
+        (0x100000, 0x20000, 3),
+        (0x100000, 0, u64::MAX),
+        (u64::MAX - 4095, 0, 2),
+    ] {
+        let desc = Descriptor {
+            kind: 7,
+            physical,
+            virtual_address: 0,
+            pages,
+            attributes,
+        };
+        let mut bytes = [MaybeUninit::uninit(); size_of::<Descriptor>()];
+        // El descriptor ocupa exactamente el bloque de la prueba.
+        unsafe { write_unaligned(bytes.as_mut_ptr().cast(), desc) };
+        let map = MemoryMap {
+            bytes: &bytes,
+            stride: bytes.len(),
+        };
+        assert_eq!(map.pool_base(1), None);
+    }
 }

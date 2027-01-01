@@ -1,2 +1,6 @@
 [build]
 target = "x86_64-unknown-uefi"
+
+[alias]
+sim = "run --locked --target x86_64-pc-windows-msvc"
+test-host = "test --locked --target x86_64-pc-windows-msvc"
